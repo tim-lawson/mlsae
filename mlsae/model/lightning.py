@@ -1,3 +1,4 @@
+import math
 from dataclasses import dataclass
 from functools import partial
 
@@ -77,6 +78,11 @@ class MLSAEConfig(Serializable):
     """Whether to apply translator l+1 to block l's output (identity at the last block),
     matching how tuned-lens translators are trained. Defaults to False so released
     dictionaries load with their original pairing."""
+
+
+def default_auxk(n_inputs: int) -> int:
+    """Nearest power of two to d_model / 2 (Gao et al., 2024)."""
+    return 1 << round(math.log2(max(n_inputs // 2, 1)))
 
 
 def aligned_translator_index(block: int, n_translators: int) -> int | None:
@@ -251,6 +257,7 @@ class MLSAETransformer(
             self.dead_threshold,
             self.auxk,
             self.standardize,
+            accumulate_grad_batches=self.accumulate_grad_batches,
         )  # type: ignore
 
         if self.tuned_lens:

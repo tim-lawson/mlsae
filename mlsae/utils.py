@@ -152,9 +152,7 @@ def forward_single_layer(
         ),
     )
     for layer in range(model.n_layers):
-        model.autoencoder.standardize = True
-        if layer == model.n_layers - 1:
-            model.autoencoder.standardize = False
+        model.autoencoder.standardize = standardize
         topk_, recons_, _, _, _ = model.autoencoder.forward(inputs[layer])
         recons[layer] = recons_
         topk.indices[layer] = topk_.indices

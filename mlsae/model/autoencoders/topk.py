@@ -55,6 +55,7 @@ class TopKSAE(
         # TODO: Make this optional and default to a power of 2 close to d_model / 2.
         auxk: int | None = 256,
         standardize: bool = True,
+        accumulate_grad_batches: int = 1,
     ) -> None:
         """
         Args:
@@ -85,6 +86,9 @@ class TopKSAE(
         self.dead_steps_threshold = dead_steps_threshold
         self.dead_threshold = dead_threshold
         self.standardize = standardize
+        self.accumulate_grad_batches = max(int(accumulate_grad_batches), 1)
+        self._micro_step = 0
+        self._fired_in_step: torch.Tensor | None = None
 
         self.encoder = Linear(n_inputs, n_latents, bias=False)
         self.decoder = Linear(n_latents, n_inputs, bias=False)
@@ -109,15 +113,31 @@ class TopKSAE(
         # Find the k largest latents
         topk = TopK(*torch.topk(latents, k=self.k, sorted=False))
 
-        # Update the number of steps since the latents have activated
-        last_nonzero = torch.zeros_like(self.last_nonzero, device=inputs.device)
-        last_nonzero.scatter_add_(
-            dim=0,
-            index=topk.indices.reshape(-1),
-            src=(topk.values > self.dead_threshold).to(last_nonzero.dtype).reshape(-1),
-        )
-        self.last_nonzero *= 1 - last_nonzero.clamp(max=1)
-        self.last_nonzero += 1
+        # Update the number of optimizer steps since each latent activated (training only).
+        # Previously this incremented on every micro-batch and during validation/testing,
+        # flagging latents dead accumulate_grad_batches times too soon.
+        if self.training:
+            fired = torch.zeros_like(self.last_nonzero, device=inputs.device)
+            fired.scatter_add_(
+                dim=0,
+                index=topk.indices.reshape(-1),
+                src=(topk.values > self.dead_threshold).to(fired.dtype).reshape(-1),
+            )
+            fired_bool = fired > 0
+            if self.accumulate_grad_batches <= 1:
+                self.last_nonzero *= (~fired_bool).to(self.last_nonzero.dtype)
+                self.last_nonzero += 1
+            else:
+                if self._fired_in_step is None or self._fired_in_step.device != inputs.device:
+                    self._fired_in_step = fired_bool
+                else:
+                    self._fired_in_step |= fired_bool
+                self._micro_step += 1
+                if self._micro_step >= self.accumulate_grad_batches:
+                    self.last_nonzero *= (~self._fired_in_step).to(self.last_nonzero.dtype)
+                    self.last_nonzero += 1
+                    self._micro_step = 0
+                    self._fired_in_step = None
 
         # Mask the latents flagged as dead during training
         dead_mask = self.last_nonzero >= self.dead_steps_threshold

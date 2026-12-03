@@ -5,16 +5,15 @@ from torchmetrics import Metric
 
 class AuxiliaryLoss(Metric):
     """
-    The auxiliary loss (AuxK) models the reconstruction error using the top-`k_aux` dead
-    latents (typically `d_model // 2`) [Gao et al., 2024].
-    Latents are flagged as dead during training if they have not activated for
-    some predetermined number of tokens (typically 10 million).
+    Auxiliary loss (AuxK) using the top-`k_aux` dead latents.
 
-    Then, given the reconstruction error of the main model `e = inputs - recons`, we
-    define the auxiliary loss as the MSE between `e` and the reconstruction using the
-    top `k_aux` dead latents.
-    We compute the MSE normalization per token, because the scale of the error changes
-    throughout training.
+    Implementation note (differs from Gao et al., 2024):
+    - `error = inputs - recons` is NOT detached, so gradients flow through `recons`.
+    - `auxk_recons` is decoded with `pre_encoder_bias` in standardised units (without
+      undoing per-vector mean/std), whereas `error` is in raw input units.
+    - When no latents are dead, `auxk_recons == pre_encoder_bias`, leaving a non-zero term.
+    - Normalization divides by the mean per-vector error variance across the batch.
+    Kept as implemented here for fidelity to the trained checkpoints.
     """
 
     is_differentiable = True
