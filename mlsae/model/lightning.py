@@ -73,21 +73,33 @@ class MLSAEConfig(Serializable):
     tuned_lens: bool = False
     """Whether to apply a pretrained tuned lens before the encoder."""
 
+    tuned_lens_aligned: bool = False
+    """Whether to apply translator l+1 to block l's output (identity at the last block),
+    matching how tuned-lens translators are trained. Defaults to False so released
+    dictionaries load with their original pairing."""
+
+
+def aligned_translator_index(block: int, n_translators: int) -> int | None:
+    """Translator index for block `block`'s output (0-based, excluding the embedding):
+    translator `block + 1`, or None (identity) for the last block."""
+    idx = block + 1
+    return idx if idx < n_translators else None
+
 
 def create_untransform_hidden(tuned_lens: TunedLens):
     invs = []
     lens: torch.nn.Linear
     for lens in tuned_lens.layer_translators:  # type: ignore
-        invs.append(
-            torch.linalg.inv(
-                lens.weight + torch.eye(lens.weight.shape[0], device=lens.weight.device)
-            )
-        )
+        w = lens.weight.detach().float()
+        invs.append(torch.linalg.inv(w + torch.eye(w.shape[0], device=w.device)))
 
     def untransform_hidden(h: torch.Tensor, idx: int) -> torch.Tensor:
         lens: torch.nn.Linear = tuned_lens.layer_translators[idx]  # type: ignore
-        inv: torch.Tensor = invs[idx]
-        return einops.einsum(inv.to(h.device), h - lens.bias, "n n, b p n -> b p n")
+        inv: torch.Tensor = invs[idx].to(h.device)
+        b: torch.Tensor = lens.bias.to(h.device).float()
+        # Full matrix inverse x = (I + W)^{-1} (y - b) in float32 (the released einsum
+        # "n n, b p n -> b p n" took only the diagonal of inv).
+        return ((h.float() - b) @ inv.T).to(h.dtype)
 
     return untransform_hidden
 
@@ -126,6 +138,7 @@ class MLSAETransformer(
         tuned_lens: bool = False,
         # NOTE: These are only used for loading pretrained models
         dead_steps_threshold: int | None = None,
+        tuned_lens_aligned: bool = False,
     ) -> None:
         """
         Multi-Layer Sparse Autoencoder (MLSAE) PyTorch Lightning module.
@@ -191,6 +204,7 @@ class MLSAETransformer(
         self.batch_size = batch_size
         self.accumulate_grad_batches = accumulate_grad_batches
         self.tuned_lens = tuned_lens
+        self.tuned_lens_aligned = tuned_lens_aligned
 
         # Set the number of steps after which a latent is flagged as dead from the
         # number of tokens per batch and the number of batches per step.
@@ -299,32 +313,51 @@ class MLSAETransformer(
         recons = self.inverse_lens(recons)
         return TopKSAEOut(topk, recons, auxk, auxk_recons, dead)
 
+    def _translator_index(self, layer_pos: int) -> int | None:
+        if not self.tuned_lens_aligned:
+            return layer_pos
+        return aligned_translator_index(
+            int(self.layers[layer_pos]), len(self.lens.layer_translators)  # type: ignore
+        )
+
     def forward_lens(
         self, inputs: Float[torch.Tensor, "layer batch pos n_inputs"]
-    ) -> Float[torch.Tensor, "layer batch pos n_latents"]:
+    ) -> Float[torch.Tensor, "layer batch pos n_inputs"]:
         if not self.tuned_lens:
             return inputs
         self.lens.to(inputs.device)
+        out = []
         for layer in range(self.n_layers):
-            inputs[layer, ...] = self.lens.transform_hidden(inputs[layer, ...], layer)
-        return inputs
+            idx = self._translator_index(layer)
+            out.append(
+                inputs[layer]
+                if idx is None
+                else self.lens.transform_hidden(inputs[layer], idx)
+            )
+        return torch.stack(out)
 
     def inverse_lens(
-        self, recons: Float[torch.Tensor, "layer batch pos n_latents"]
+        self, recons: Float[torch.Tensor, "layer batch pos n_inputs"]
     ) -> Float[torch.Tensor, "layer batch pos n_inputs"]:
         if not self.tuned_lens:
             return recons
         self.lens.to(recons.device)
+        out = []
         for layer in range(self.n_layers):
-            recons[layer, ...] = self.untransform_hidden(recons[layer, ...], layer)
-        return recons
+            idx = self._translator_index(layer)
+            out.append(
+                recons[layer]
+                if idx is None
+                else self.untransform_hidden(recons[layer], idx)
+            )
+        return torch.stack(out)
 
     def training_step(
         self, batch: dict[str, Int[torch.Tensor, "batch pos"]], batch_idx: int
     ) -> Float[torch.Tensor, ""]:
         inputs = self.forward_lens(self.transformer.forward(batch["input_ids"]))
 
-        if batch_idx == 0:
+        if batch_idx == 0 and self.global_step == 0:
             self.autoencoder.pre_encoder_bias.data = geometric_median(inputs)
 
         topk, recons, auxk, auxk_recons, dead = self.autoencoder.forward(inputs)
@@ -376,11 +409,12 @@ class MLSAETransformer(
     @torch.no_grad()
     def validation_step(self, batch: dict[str, Int[torch.Tensor, "batch pos"]]) -> None:
         tokens = batch["input_ids"]
-        inputs = self.forward_lens(self.transformer.forward(tokens))
+        clean = self.transformer.forward(tokens)
+        inputs = self.forward_lens(clean)
         topk, recons, auxk, auxk_recons, dead = self.autoencoder.forward(inputs)
         recons = self.inverse_lens(recons)
 
-        self.forward_at_layer(inputs, recons, tokens)
+        self.forward_at_layer(clean, recons, tokens)
         val_metrics = self.val_metrics.forward(
             loss_true=self.loss_true,
             loss_pred=self.loss_pred,
@@ -393,20 +427,21 @@ class MLSAETransformer(
     @torch.no_grad()
     def test_step(self, batch: dict[str, Int[torch.Tensor, "batch pos"]]) -> None:
         tokens = batch["input_ids"]
-        inputs = self.forward_lens(self.transformer.forward(tokens))
-        topk, recons, auxk, auxk_recons, dead = self.autoencoder.forward(inputs)
+        clean = self.transformer.forward(tokens)
+        inputs = self.forward_lens(clean)
+        topk, recons_t, auxk, auxk_recons, dead = self.autoencoder.forward(inputs)
 
         # NOTE: We compute the reconstruction error *before* the inverse lens
         train_metrics = self.train_metrics.forward(
             inputs=inputs,
             indices=topk.indices,
             values=topk.values,
-            recons=recons,
+            recons=recons_t,
         )
 
-        recons = self.inverse_lens(recons)
+        recons = self.inverse_lens(recons_t)
 
-        self.forward_at_layer(inputs, recons, tokens)
+        self.forward_at_layer(clean, recons, tokens)
         val_metrics = self.val_metrics.forward(
             loss_true=self.loss_true,
             loss_pred=self.loss_pred,
@@ -414,9 +449,10 @@ class MLSAETransformer(
             # logits_pred=self.logits_pred,
         )
 
-        mse_loss = self.mse_loss.forward(inputs=inputs, recons=recons)
+        mse_loss = self.mse_loss.forward(inputs=inputs, recons=recons_t)
+        mse_original = self.mse_loss.forward(inputs=clean, recons=recons)
         aux_loss = self.aux_loss.forward(
-            inputs=inputs, recons=recons, auxk_recons=auxk_recons
+            inputs=inputs, recons=recons_t, auxk_recons=auxk_recons
         )
         loss = mse_loss + aux_loss
 
@@ -426,6 +462,7 @@ class MLSAETransformer(
                 **val_metrics,
                 "loss/total": loss,
                 "loss/mse": mse_loss,
+                "loss/mse_original": mse_original,
                 "loss/auxk": aux_loss,
             }
         )

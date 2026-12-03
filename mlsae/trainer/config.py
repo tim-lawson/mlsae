@@ -109,6 +109,9 @@ def initialize(seed: int) -> None:
     # Fork processes via multiprocessing in Python
     os.environ["TOKENIZERS_PARALLELISM"] = "false"
 
+    # Required by PyTorch deterministic cuBLAS GEMMs on CUDA >= 10.2
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+
     # Avoid PyTorch DataLoader "too many open files"
     torch.multiprocessing.set_sharing_strategy("file_system")
 

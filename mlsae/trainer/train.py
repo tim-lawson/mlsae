@@ -51,6 +51,7 @@ def train(config: RunConfig) -> None:
         config.data.batch_size,
         config.trainer.accumulate_grad_batches,
         config.autoencoder.tuned_lens,
+        tuned_lens_aligned=config.autoencoder.tuned_lens_aligned,
     )  # type: ignore
 
     wandb.login()  # type: ignore
