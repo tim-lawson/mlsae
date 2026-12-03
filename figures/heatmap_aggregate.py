@@ -43,7 +43,7 @@ def main(
     os.makedirs(out, exist_ok=True)
     norm = None if config.mode == "probs" else PowerNorm(config.gamma)
     dists = Dists.load(repo_id, device)
-    _, indices = dists.layer_mean.sort(descending=True)
+    _, indices = dists.layer_mean.sort(descending=False)
     save_heatmap(
         get_heatmap_data(dists, config.mode)[:, indices].cpu(),
         os.path.join(out, get_heatmap_filename(repo_id, config.mode)),

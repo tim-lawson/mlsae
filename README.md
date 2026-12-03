@@ -6,7 +6,7 @@ See [References](#references) for related work.
 ## Pretrained MLSAEs
 
 We define two types of model: plain PyTorch
-[MLSAE](./mlsae/model/autoencoder.py) modules, which are relatively small; and
+[MLSAE](./mlsae/model/autoencoders/topk.py) modules, which are relatively small; and
 PyTorch Lightning [MLSAETransformer](./mlsae/model/lightning.py) modules, which
 include the underlying transformer. HuggingFace collections for both are here:
 
@@ -108,40 +108,40 @@ Compute the mean cosine similarities between residual stream activation vectors
 at adjacent layers of a single pretrained transformer:
 
 ```bash
-python figures/resid_cos_sim.py --help
-python figures/resid_cos_sim.py --model_name EleutherAI/pythia-70m-deduped
+python -m figures.resid_sim --help
+python -m figures.resid_sim --model_name EleutherAI/pythia-70m-deduped
 ```
 
 Save heatmaps of the distributions of latent activations over layers for
 multiple pretrained MLSAEs:
 
 ```bash
-python figures/dists_heatmaps.py --help
-python figures/dists_heatmaps.py --expansion_factor 32 64 128 -k 16 32 64
+python -m figures.heatmap_aggregate --help
+python -m figures.heatmap_aggregate --expansion_factor 32 64 128 -k 16 32 64
 ```
 
 Save a CSV of the mean standard deviations of the distributions of latent
 activations over layers for multiple pretrained MLSAEs:
 
 ```bash
-python figures/dists_layer_std.py --help
-python figures/dists_layer_std.py --expansion_factor 32 64 128 -k 16 32 64
+python -m figures.layer_std --help
+python -m figures.layer_std --expansion_factor 32 64 128 -k 16 32 64
 ```
 
-Save heatmaps of the maximum latent activations for a given prompt and multiple
+Save heatmaps of the latent activations for a given prompt and multiple
 pretrained MLSAEs:
 
 ```bash
-python figures/prompt_heatmaps.py --help
-python figures/prompt_heatmaps.py --expansion_factor 32 64 128 -k 16 32 64
+python -m figures.heatmap_prompt --help
+python -m figures.heatmap_prompt --expansion_factor 32 64 128 -k 16 32 64
 ```
 
 Save a CSV of the Mean Max Cosine Similarity (MMCS) for multiple pretrained
 MLSAEs:
 
 ```bash
-python figures/mmcs.py --help
-python figures/mmcs.py --expansion_factor 32 64 128 -k 16 32 64
+python -m figures.mmcs --help
+python -m figures.mmcs --expansion_factor 32 64 128 -k 16 32 64
 ```
 
 ## References

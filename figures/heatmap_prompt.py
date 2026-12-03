@@ -68,7 +68,7 @@ def get_heatmap_data(
 
     layers = torch.arange(0, model.n_layers, device=device).unsqueeze(-1)
 
-    _, indices = (probs[:, mask] * layers).sum(0).sort(descending=True)
+    _, indices = (probs[:, mask] * layers).sum(0).sort(descending=False)
 
     return data[:, indices]
 

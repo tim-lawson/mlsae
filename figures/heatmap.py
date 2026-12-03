@@ -26,6 +26,7 @@ def save_heatmap(
         norm=norm,
         aspect="auto",
         extent=extent,
+        origin="lower",
         interpolation="nearest",
     )
     ax.set_axis_off()

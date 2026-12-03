@@ -159,7 +159,11 @@ class Dists:
 
     @cached_property
     def entropies(self) -> torch.Tensor:
-        return -(self.probs * self.probs.log()).sum(0)  # n_latents
+        """Shannon entropy over layers per latent with 0 log 0 = 0 (NaN only for latents that never fire)."""
+        p = self.probs
+        terms = torch.where(p > 0, p * p.clamp_min(1e-38).log(), torch.zeros_like(p))
+        ent = -terms.sum(0)
+        return torch.where(self.total > 0, ent, torch.full_like(ent, float("nan")))
 
     @cached_property
     def layer_mean(self) -> torch.Tensor:

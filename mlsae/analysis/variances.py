@@ -77,6 +77,74 @@ class Metric:
         )
 
 
+class DefinedVarianceMetric:
+    """
+    Equation-defined variance ratios pooled over active (token, latent) pairs only:
+    - per-latent (uniform over active latents, uniform over tokens where each latent fires);
+    - per-active-pair (uniform over all active (token, latent) pairs).
+    Unlike `Metric`, inactive (token, latent) entries (zero vectors) are excluded, so the
+    ratios are genuine variance ratios invariant to layer-label shifts.
+    """
+
+    def __init__(
+        self, n_layers: int, n_latents: int, device: torch.device | str = "cpu"
+    ) -> None:
+        self.n_layers = n_layers
+        self.n_latents = n_latents
+        self.layers = torch.arange(n_layers, dtype=torch.float64, device=device)
+        self.sum_p = torch.zeros((n_layers, n_latents), dtype=torch.float64, device=device)
+        self.sum_var = torch.zeros(n_latents, dtype=torch.float64, device=device)
+        self.n_tok = torch.zeros(n_latents, dtype=torch.float64, device=device)
+
+    @torch.no_grad()
+    def update(self, latents: torch.Tensor) -> None:
+        tot = latents.double().sum(dim=0)  # [T, F]
+        active = tot > 0
+        if not active.any():
+            return
+        probs = torch.where(active.unsqueeze(0), latents.double() / tot.clamp_min(1e-30).unsqueeze(0), 0.0)
+        lf = self.layers.view(self.n_layers, 1, 1)
+        mean_l = (probs * lf).sum(dim=0)
+        var_tf = ((probs * (lf**2)).sum(dim=0) - mean_l**2).clamp_min(0.0)
+        self.sum_p.add_(probs.sum(dim=1))
+        self.sum_var.add_(torch.where(active, var_tf, 0.0).sum(dim=0))
+        self.n_tok.add_(active.double().sum(dim=0))
+
+    def compute(self) -> dict[str, float]:
+        ok = self.n_tok > 0
+        if not ok.any():
+            return {
+                "defined_rel_var_f": float("nan"),
+                "defined_rel_var_t": float("nan"),
+                "defined_pair_rel_var_f": float("nan"),
+                "defined_pair_rel_var_t": float("nan"),
+                "n_active_latents": 0,
+            }
+        lf = self.layers.view(self.n_layers, 1)
+        n = self.n_tok[ok]
+        p_lf = self.sum_p[:, ok] / n.unsqueeze(0)
+        var_f = ((p_lf * (lf**2)).sum(dim=0) - (p_lf * lf).sum(dim=0) ** 2).clamp_min(0.0)
+        p_l = p_lf.mean(dim=1, keepdim=True)
+        var_l = ((p_l * (lf**2)).sum() - (p_l * lf).sum() ** 2).clamp_min(0.0)
+        e_var_f = var_f.mean()
+        e_var_tf = (self.sum_var[ok] / n).mean()
+
+        # Active-pair-weighted version
+        w = n / n.sum()
+        p_l_pair = (p_lf * w.unsqueeze(0)).sum(dim=1, keepdim=True)
+        var_l_pair = ((p_l_pair * (lf**2)).sum() - (p_l_pair * lf).sum() ** 2).clamp_min(0.0)
+        e_var_f_pair = (var_f * w).sum()
+        e_var_tf_pair = self.sum_var[ok].sum() / n.sum()
+
+        return {
+            "defined_rel_var_f": (e_var_f / var_l).item() if var_l > 0 else float("nan"),
+            "defined_rel_var_t": (e_var_tf / e_var_f).item() if e_var_f > 0 else float("nan"),
+            "defined_pair_rel_var_f": (e_var_f_pair / var_l_pair).item() if var_l_pair > 0 else float("nan"),
+            "defined_pair_rel_var_t": (e_var_tf_pair / e_var_f_pair).item() if e_var_f_pair > 0 else float("nan"),
+            "n_active_latents": int(ok.sum().item()),
+        }
+
+
 @torch.no_grad()
 def main(
     repo_id: str,
@@ -91,6 +159,7 @@ def main(
     tokens_per_step = data.batch_size * data.max_length
 
     metric = Metric(model.n_layers, tokens_per_step, model.n_latents, device)
+    defined = DefinedVarianceMetric(model.n_layers, model.n_latents, device)
 
     i = 0
     for i, batch in enumerate(tqdm(dataloader, total=data.max_steps)):
@@ -101,6 +170,7 @@ def main(
         latents = einops.rearrange(latents, "l b t f -> l (b t) f")
 
         metric.update(latents)
+        defined.update(latents)
 
         if i > data.max_steps:
             break
@@ -114,6 +184,7 @@ def main(
         "step": i,
         "tokens": (i + 1) * tokens_per_step,
         **metric.compute(),
+        **defined.compute(),
     }
     pd.DataFrame({k: [v] for k, v in row.items()}).to_csv(
         os.path.join(out, f"variances_{repo_id.split("/")[-1]}.csv"), index=False

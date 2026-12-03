@@ -41,6 +41,7 @@ def main(
                 "expansion_factor": expansion_factor,
                 "k": k,
                 "tuned_lens": tuned_lens,
+                "threshold": config.threshold,
                 "mean": values.mean().item(),
                 "var": values.var().item(),
                 "std": values.std().item(),
