@@ -266,6 +266,7 @@ class MLSAETransformer(
         )  # type: ignore
 
         if self.tuned_lens:
+            self.hparams["lens_aligned"] = True
             self.lens = TunedLens.from_model_and_pretrained(
                 self.transformer.model,
                 self.transformer.model_name,

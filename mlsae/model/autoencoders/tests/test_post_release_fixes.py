@@ -173,3 +173,19 @@ def test_layerwise_loss_delta_averages_across_batches() -> None:
     m.update(torch.tensor([1.0, 2.0]), torch.tensor([1.5, 3.0]))
     m.update(torch.tensor([1.0, 2.0]), torch.tensor([2.5, 5.0]))
     assert torch.allclose(m.compute(), torch.tensor([1.0, 2.0]))
+
+
+def test_dists_metric_uses_int64_counts_and_skips_nonpositive() -> None:
+    try:
+        from mlsae.analysis.dists import Metric
+        from mlsae.model.types import TopK
+    except ModuleNotFoundError:
+        pytest.skip("optional dependencies for mlsae.analysis.dists not installed")
+
+    m = Metric(n_layers=2, n_latents=4, device="cpu")
+    assert m.counts.dtype == torch.int64 and m.totals.dtype == torch.float64
+    vals = torch.tensor([[[[1.5, -2.0], [0.0, 3.0]]], [[[-1.0, 2.0], [0.5, 0.0]]]])
+    inds = torch.tensor([[[[0, 1], [2, 0]]], [[[1, 3], [3, 2]]]])
+    m.update(TopK(vals, inds))
+    assert m.counts.tolist() == [[2, 0, 0, 0], [0, 0, 0, 2]]
+    assert torch.allclose(m.totals, torch.tensor([[4.5, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 2.5]], dtype=torch.float64))

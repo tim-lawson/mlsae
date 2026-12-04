@@ -6,6 +6,7 @@ import wandb
 from lightning.fabric.plugins.precision.precision import _PRECISION_INPUT
 from lightning.pytorch import Trainer
 from lightning.pytorch.loggers import WandbLogger
+from torch.utils.data import DataLoader
 
 from mlsae.model import MLSAETransformer
 from mlsae.model.data import get_train_dataloader
@@ -28,6 +29,12 @@ def train(config: RunConfig) -> None:
         config.data.batch_size,
         num_workers,
     )
+    if config.data.skip_sequences > 0:
+        train_dataloader = DataLoader(
+            train_dataloader.dataset.skip(config.data.skip_sequences),  # type: ignore
+            batch_size=config.data.batch_size,
+            num_workers=num_workers,
+        )
 
     val_dataloader = get_train_dataloader(
         config.data.path,

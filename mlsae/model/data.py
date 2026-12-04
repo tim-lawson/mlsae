@@ -30,6 +30,9 @@ class DataConfig(Serializable):
     num_workers: int | None = None
     """The number of workers to use for data loading."""
 
+    skip_sequences: int = 0
+    """Number of packed training sequences to skip (for exact streaming resumption)."""
+
     @property
     def max_steps(self) -> int:
         """The maximum number of batches to train on."""
