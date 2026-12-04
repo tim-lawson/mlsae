@@ -43,18 +43,24 @@ class Metric:
     ) -> None:
         self.n_layers = n_layers
         self.n_latents = n_latents
-        self.counts = torch.zeros((n_layers, n_latents), device=device)
-        self.totals = torch.zeros((n_layers, n_latents), device=device)
+        # int64/float64 avoids float32 saturation at 2^24 (~16.7M) on large passes
+        self.counts = torch.zeros((n_layers, n_latents), dtype=torch.int64, device=device)
+        self.totals = torch.zeros((n_layers, n_latents), dtype=torch.float64, device=device)
         self.layers = torch.arange(n_layers, device=device).unsqueeze(1)
         self.device = device
 
     def update(self, x: TopK) -> None:
         for layer in range(self.n_layers):
-            indices = x.indices[layer].squeeze().view(-1)
-            values = x.values[layer].squeeze().view(-1)
-            ones = torch.ones_like(indices, dtype=torch.float)
-            self.counts[layer].put_(indices, ones, accumulate=True)
-            self.totals[layer].put_(indices, values, accumulate=True)
+            indices = x.indices[layer].reshape(-1).long()
+            values = torch.relu(x.values[layer].reshape(-1))
+            active = values > 0
+            if not active.any():
+                continue
+            indices = indices[active]
+            values = values[active]
+            ones = torch.ones_like(indices, dtype=torch.int64)
+            self.counts[layer].index_add_(0, indices, ones)
+            self.totals[layer].index_add_(0, indices, values.double())
 
     def compute(self) -> dict[str, torch.Tensor]:
         return dict(counts=self.counts, totals=self.totals)
@@ -74,6 +80,7 @@ def get_stats(layer_std: torch.Tensor) -> dict[str, float]:
 @torch.no_grad()
 def get_tensors(config: Config, device: torch.device | str) -> dict[str, torch.Tensor]:
     model = MLSAETransformer.from_pretrained(config.repo_id).to(device)
+    model.eval()
 
     dataloader = get_test_dataloader(
         model.model_name,
@@ -87,9 +94,11 @@ def get_tensors(config: Config, device: torch.device | str) -> dict[str, torch.T
     rows: list[dict[str, str | int | float]] = []
 
     for i, batch in enumerate(tqdm(dataloader, total=config.data.max_steps)):
-        inputs = model.transformer.forward(batch["input_ids"].to(device))
+        if i >= config.data.max_steps:
+            break
+        inputs = model.forward_lens(model.transformer.forward(batch["input_ids"].to(device)))
         topk, auxk, stats, dead = model.autoencoder.encode(inputs)
-        metric.update(topk)
+        metric.update(TopK(torch.relu(topk.values), topk.indices))
 
         if config.log_every_n_steps is not None and i % config.log_every_n_steps == 0:
             dists = Dists.from_tensors(metric.compute(), metric.device)
@@ -106,10 +115,8 @@ def get_tensors(config: Config, device: torch.device | str) -> dict[str, torch.T
                 }
             )
 
-        if i > config.data.max_steps:
-            break
-
     if len(rows) > 0:
+        os.makedirs("out", exist_ok=True)
         repo_id = config.repo_id.split("/")[-1]
         pd.DataFrame(rows).to_csv(
             os.path.join("out", f"dists_layer_std_step_{repo_id}.csv"), index=False

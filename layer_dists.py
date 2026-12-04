@@ -46,6 +46,7 @@ def get_tensors(config: Config, device: torch.device) -> dict[str, torch.Tensor]
         k=config.k,
         tuned_lens=config.tuned_lens,
     )
+    model.eval()
 
     dataloader = get_test_dataloader(
         model.model_name,
@@ -59,6 +60,8 @@ def get_tensors(config: Config, device: torch.device) -> dict[str, torch.Tensor]
     rows: list[dict[str, str | int | float]] = []
 
     for i, batch in enumerate(tqdm(dataloader, total=config.data.max_steps)):
+        if i >= config.data.max_steps:
+            break
         inputs, recons, topk = forward_single_layer(
             model, batch["input_ids"].to(device)
         )
@@ -79,10 +82,8 @@ def get_tensors(config: Config, device: torch.device) -> dict[str, torch.Tensor]
                 }
             )
 
-        if i > config.data.max_steps:
-            break
-
     if len(rows) > 0:
+        os.makedirs("out", exist_ok=True)
         repo_id = get_repo_id(
             config.model_name,
             config.expansion_factor,

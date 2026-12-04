@@ -7,7 +7,7 @@ import torch
 from simple_parsing import field, parse
 from tqdm import tqdm
 
-from mlsae.model import DataConfig, MLSAETransformer, get_test_dataloader
+from mlsae.model import DataConfig, MLSAETransformer, TopK, get_test_dataloader
 from mlsae.model.decoder import scatter_topk
 from mlsae.trainer.config import SweepConfig, initialize
 from mlsae.utils import get_device
@@ -152,7 +152,9 @@ def main(
     device: torch.device | str = "cpu",
     out: str | os.PathLike[str] = ".out",
 ) -> dict:
+    os.makedirs(out, exist_ok=True)
     model = MLSAETransformer.from_pretrained(repo_id).to(device)
+    model.eval()
 
     dataloader = get_test_dataloader(model.model_name, data.max_length, data.batch_size)
 
@@ -161,19 +163,20 @@ def main(
     metric = Metric(model.n_layers, tokens_per_step, model.n_latents, device)
     defined = DefinedVarianceMetric(model.n_layers, model.n_latents, device)
 
-    i = 0
+    steps = 0
     for i, batch in enumerate(tqdm(dataloader, total=data.max_steps)):
-        inputs = model.transformer.forward(batch["input_ids"].to(device))
+        if i >= data.max_steps:
+            break
+        inputs = model.forward_lens(model.transformer.forward(batch["input_ids"].to(device)))
         topk, auxk, stats, dead = model.autoencoder.encode(inputs)
+        topk = TopK(torch.relu(topk.values), topk.indices)
 
         latents = scatter_topk(topk, model.n_latents)
         latents = einops.rearrange(latents, "l b t f -> l (b t) f")
 
         metric.update(latents)
         defined.update(latents)
-
-        if i > data.max_steps:
-            break
+        steps = i + 1
 
     row = {
         "model_name": model.model_name,
@@ -181,13 +184,13 @@ def main(
         "n_latents": model.n_latents,
         "expansion_factor": model.expansion_factor,
         "k": model.k,
-        "step": i,
-        "tokens": (i + 1) * tokens_per_step,
+        "step": steps,
+        "tokens": steps * tokens_per_step,
         **metric.compute(),
         **defined.compute(),
     }
     pd.DataFrame({k: [v] for k, v in row.items()}).to_csv(
-        os.path.join(out, f"variances_{repo_id.split("/")[-1]}.csv"), index=False
+        os.path.join(out, f"variances_{repo_id.split('/')[-1]}.csv"), index=False
     )
     return row
 
@@ -195,10 +198,11 @@ def main(
 def sweep(
     config: Config, device: torch.device, out: str | os.PathLike[str] = ".out"
 ) -> None:
+    os.makedirs(out, exist_ok=True)
     initialize(config.seed)
     rows: list[dict] = []
-    for repo_id in config.repo_ids(transformer=True):
-        rows.append(main(repo_id, config.data, device=device))
+    for repo_id in config.repo_ids(transformer=True, tuned_lens=config.tuned_lens):
+        rows.append(main(repo_id, config.data, device=device, out=out))
     pd.DataFrame(rows).to_csv(os.path.join(out, config.filename), index=False)
 
 

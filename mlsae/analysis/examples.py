@@ -149,11 +149,11 @@ def get_examples(
     device: torch.device | str = "cpu",
 ) -> Generator[Example, None, None]:
     batch_tokens = batch["input_ids"].to(device)
-    inputs = model.transformer.forward(batch_tokens)
+    inputs = model.forward_lens(model.transformer.forward(batch_tokens))
     topk, auxk, stats, dead = model.autoencoder.encode(inputs)
 
     batch_tokens = einops.rearrange(batch_tokens, "b s -> (b s)")
-    batch_acts = einops.rearrange(topk.values, "l b s k -> l (b s) k").half()
+    batch_acts = einops.rearrange(torch.relu(topk.values), "l b s k -> l (b s) k").half()
     batch_latents = einops.rearrange(topk.indices, "l b s k -> l (b s) k")
 
     layers, positions, indices = torch.where(batch_acts > dead_threshold)
@@ -164,12 +164,14 @@ def get_examples(
         token = model.transformer.tokenizer.decode(token_id)
         act = batch_acts[layer, pos, k].item()
 
-        token_ids = batch_tokens[pos - n_tokens : pos + n_tokens].tolist()
+        lo = max(0, pos - n_tokens)
+        hi = pos + n_tokens
+        token_ids = batch_tokens[lo:hi].tolist()
         tokens: list[str] = model.transformer.tokenizer.convert_ids_to_tokens(token_ids)  # type: ignore
         acts = (
             torch.where(
-                batch_latents[layer, pos - n_tokens : pos + n_tokens] == latent,
-                batch_acts[layer, pos - n_tokens : pos + n_tokens],
+                batch_latents[layer, lo:hi] == latent,
+                batch_acts[layer, lo:hi],
                 0.0,
             )
             .sum(dim=-1)
@@ -265,6 +267,7 @@ def select_examples(cursor: sqlite3.Cursor, latent: int, layer: int) -> list[Exa
 @torch.no_grad()
 def save_examples(config: Config, device: torch.device | str = "cpu") -> None:
     model = MLSAETransformer.from_pretrained(config.repo_id).to(device)
+    model.eval()
 
     dataloader = get_train_dataloader(
         config.data.path,
@@ -276,10 +279,10 @@ def save_examples(config: Config, device: torch.device | str = "cpu") -> None:
     conn, cursor = create_db(Examples.filename(config.repo_id))
     batch: dict[str, torch.Tensor]
     for i, batch in tqdm(enumerate(dataloader), total=config.data.max_steps):
+        if i >= config.data.max_steps:
+            break
         examples = list(get_examples(model, batch, config.n_tokens, device=device))
         insert_examples(cursor, examples)
-        if i > config.data.max_steps:
-            break
         if i % config.delete_every_n_steps == 0:
             delete_examples(cursor, config.n_examples)
             conn.commit()
