@@ -25,11 +25,12 @@ def test(config: RunConfig) -> None:
     model = MLSAETransformer.from_pretrained(repo_id)
     model.requires_grad_(False)
 
+    num_workers = 1 if config.data.num_workers is None else config.data.num_workers
     dataloader = get_test_dataloader(
         config.model_name,
         config.data.max_length,
         config.data.batch_size,
-        config.data.num_workers or 1,
+        num_workers,
     )
 
     trainer = Trainer(
@@ -40,5 +41,6 @@ def test(config: RunConfig) -> None:
 
     output = trainer.test(model=model, dataloaders=dataloader)
 
+    os.makedirs("out", exist_ok=True)
     filename = f"test_{repo_id.split('/')[-1]}.csv"
     pd.DataFrame(output).to_csv(os.path.join("out", filename), index=False)

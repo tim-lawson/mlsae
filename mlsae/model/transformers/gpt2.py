@@ -193,6 +193,7 @@ class GPT2Transformer(Module):
 
         # Get the hidden states at the specified layer
         hidden_states = inputs_embeds[start_at_layer, ...]
+        block_idx = self.layers[start_at_layer]
         batch_size, seq_len = hidden_states.shape[:2]
 
         attention_mask = _prepare_4d_causal_attention_mask_for_sdpa(
@@ -204,8 +205,8 @@ class GPT2Transformer(Module):
 
         layer: GPT2Block
         for i, layer in enumerate(self.model.transformer.h):  # type: ignore
-            # Skip layers before the specified layer
-            if start_at_layer >= i:
+            # Skip layers up to and including the layer whose output we start from
+            if block_idx >= i:
                 continue
 
             outputs = layer.forward(hidden_states, attention_mask=attention_mask)  # type: ignore

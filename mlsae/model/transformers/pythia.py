@@ -216,8 +216,9 @@ class PythiaTransformer(Module):
 
         if tokens is None:
             tokens = torch.zeros(
-                inputs_embeds.shape[0],
                 inputs_embeds.shape[1],
+                inputs_embeds.shape[2],
+                dtype=torch.long,
                 device=inputs_embeds.device,
             )
 
@@ -227,10 +228,11 @@ class PythiaTransformer(Module):
 
         # Get the hidden states at the specified layer
         hidden_states = inputs_embeds[start_at_layer, ...]
+        block_idx = self.layers[start_at_layer]
 
         for i, layer in enumerate(self.model.gpt_neox.layers):
-            # Skip layers before the specified layer
-            if start_at_layer >= i:
+            # Skip layers up to and including the layer whose output we start from
+            if block_idx >= i:
                 continue
 
             hidden_states = layer(

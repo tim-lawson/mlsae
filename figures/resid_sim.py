@@ -9,6 +9,7 @@ from tqdm import tqdm
 from tuned_lens import TunedLens
 
 from mlsae.model import PythiaTransformer, get_test_dataloader
+from mlsae.model.lightning import aligned_translator_index
 from mlsae.trainer import RunConfig, initialize
 from mlsae.utils import get_device, normalize
 
@@ -61,15 +62,24 @@ def main(
         if config.autoencoder.tuned_lens
         else None
     )
+    if lens is not None:
+        lens.eval()
     lens_name = "lens_" if lens is not None else ""
 
     def forward_lens(inputs: torch.Tensor) -> torch.Tensor:
         if lens is None:
             return inputs
         lens.to(inputs.device)
+        out_layers = []
+        n_translators = len(lens.layer_translators)  # type: ignore
         for layer in range(transformer.n_layers):
-            inputs[layer, ...] = lens.transform_hidden(inputs[layer, ...], layer)
-        return inputs
+            idx = aligned_translator_index(int(transformer.layers[layer]), n_translators)
+            out_layers.append(
+                inputs[layer]
+                if idx is None
+                else lens.transform_hidden(inputs[layer], idx)
+            )
+        return torch.stack(out_layers)
 
     dataloader = get_test_dataloader(
         config.model_name,
@@ -94,18 +104,18 @@ def main(
     # First, compute the mean residual stream activation vectors over the dataset
     # https://www.lesswrong.com/s/6njwz6XdSYwNhtsCJ/p/eLNo7b56kQQerCzp2
     for i, batch in tqdm(enumerate(dataloader), total=config.data.max_steps):
+        if i >= config.data.max_steps:
+            break
         x = forward_lens(transformer.forward(batch["input_ids"].to(device)))
         x = einops.rearrange(x, "l b p i -> l (b p) i")
         for layer in range(transformer.n_layers):
             means[layer].update(x[layer, ...])
             l2_norms[layer].update(x[layer, ...].norm(dim=-1))
-        if i > config.data.max_steps:
-            break
 
     l2_norms = [metric.compute() for metric in l2_norms]
     df = pd.DataFrame([{k: v.item() for k, v in layer.items()} for layer in l2_norms])
     df.index.name = "layer"
-    df.to_csv(os.path.join("out", f"resid_l2_norm_{lens_name}{model_name}.csv"))
+    df.to_csv(os.path.join(out, f"resid_l2_norm_{lens_name}{model_name}.csv"))
 
     means = [metric.compute() for metric in means]
     means = torch.stack([metric["mean"] for metric in means])  # l i
@@ -114,6 +124,8 @@ def main(
     # Then, compute the mean cosine similarities between centered residual stream
     # activation vectors at adjacent layers
     for i, batch in tqdm(enumerate(dataloader), total=config.data.max_steps):
+        if i >= config.data.max_steps:
+            break
         x = forward_lens(transformer.forward(batch["input_ids"].to(device)))
         x = einops.rearrange(x, "l b p i -> l (b p) i")
         x = x - means.unsqueeze(1)
@@ -121,8 +133,6 @@ def main(
         for layer in range(transformer.n_layers - 1):
             cos_sim = einops.einsum(x[layer], x[layer + 1], "bp i, bp i -> bp")
             cos_sims[layer].update(cos_sim.flatten())
-        if i > config.data.max_steps:
-            break
 
     data = [metric.compute() for metric in cos_sims]
     data = [{k: v.item() for k, v in layer.items()} for layer in data]

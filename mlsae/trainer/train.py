@@ -30,6 +30,10 @@ def train(config: RunConfig) -> None:
         num_workers,
     )
     if config.data.skip_sequences > 0:
+        if num_workers > 1:
+            raise ValueError(
+                "skip_sequences requires num_workers <= 1 for exact streaming resumption"
+            )
         train_dataloader = DataLoader(
             train_dataloader.dataset.skip(config.data.skip_sequences),  # type: ignore
             batch_size=config.data.batch_size,

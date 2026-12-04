@@ -195,6 +195,7 @@ class GemmaTransformer(Module):
 
         # Get the hidden states at the specified layer
         hidden_states = inputs_embeds[start_at_layer, ...]
+        block_idx = self.layers[start_at_layer]
         batch_size, seq_len = hidden_states.shape[:2]
 
         position_ids = torch.arange(
@@ -210,8 +211,8 @@ class GemmaTransformer(Module):
 
         layer: Gemma2DecoderLayer
         for i, layer in enumerate(self.model.model.layers):  # type: ignore
-            # Skip layers before the specified layer
-            if start_at_layer >= i:
+            # Skip layers up to and including the layer whose output we start from
+            if block_idx >= i:
                 continue
 
             outputs = layer.forward(

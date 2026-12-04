@@ -8,7 +8,7 @@ import torch
 from simple_parsing import field, parse
 from transformers import AutoTokenizer, GPTNeoXForCausalLM
 
-from mlsae.model import MLSAETransformer
+from mlsae.model.autoencoders import TopKSAE
 from mlsae.trainer.config import SweepConfig
 from mlsae.utils import get_device, get_repo_id, normalize
 
@@ -30,10 +30,15 @@ class Config(SweepConfig):
 
 @torch.no_grad()
 def get_similar_embeds(
-    config: Config, repo_id: str, model_name: str, device: torch.device
+    config: Config,
+    repo_id: str,
+    model_name: str,
+    device: torch.device,
+    out: str | os.PathLike[str] = ".out",
 ) -> tuple[torch.Tensor, torch.Tensor]:
+    os.makedirs(out, exist_ok=True)
     tokenizer = AutoTokenizer.from_pretrained(model_name)
-    mlsae = MLSAETransformer.from_pretrained(repo_id).to(device).autoencoder
+    mlsae = TopKSAE.from_pretrained(repo_id).to(device)
     W_dec = normalize(mlsae.decoder.weight)
     if len(config.latents) > 0:
         W_dec = W_dec[:, config.latents]
@@ -61,8 +66,8 @@ def get_similar_embeds(
     topk_out = torch.topk(embed_out @ W_dec, k=config.n_embeds, dim=0)
 
     repo_id = repo_id.split("/")[-1]
-    save_csv(topk_in, os.path.join("out", f"embed_in_cos_sim_{repo_id}.csv"))
-    save_csv(topk_out, os.path.join("out", f"embed_out_cos_sim_{repo_id}.csv"))
+    save_csv(topk_in, os.path.join(out, f"embed_in_cos_sim_{repo_id}.csv"))
+    save_csv(topk_out, os.path.join(out, f"embed_out_cos_sim_{repo_id}.csv"))
 
     return topk_in.values[0, :], topk_out.values[0, :]
 
@@ -80,7 +85,7 @@ def main(
             tuned_lens=config.tuned_lens,
             transformer=False,
         )
-        topk_in, topk_out = get_similar_embeds(config, repo_id, model_name, device)
+        topk_in, topk_out = get_similar_embeds(config, repo_id, model_name, device, out)
         n_latents = topk_in.shape[0]
         rows.append(
             {

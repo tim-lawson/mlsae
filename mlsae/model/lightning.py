@@ -332,6 +332,13 @@ class MLSAETransformer(
         # self.register_buffer("logits_true", torch.zeros(logits))
         # self.register_buffer("logits_pred", torch.zeros(logits))
 
+    def train(self, mode: bool = True):
+        super().train(mode)
+        self.transformer.eval()
+        if self.tuned_lens:
+            self.lens.eval()
+        return self
+
     def forward(self, tokens: Int[torch.Tensor, "batch pos"]) -> TopKSAEOut:
         inputs = self.forward_lens(self.transformer.forward(tokens))
         topk, recons, auxk, auxk_recons, dead = self.autoencoder.forward(inputs)
@@ -493,13 +500,6 @@ class MLSAETransformer(
     def on_after_backward(self) -> None:
         unit_norm_decoder(self.autoencoder.decoder)
         unit_norm_decoder_gradient(self.autoencoder.decoder)
-
-    def on_train_end(self) -> None:
-        del self.loss_true
-        del self.loss_pred
-        # del self.logits_true
-        # del self.logits_pred
-        del self.autoencoder.last_nonzero
 
     def configure_optimizers(self):
         return torch.optim.Adam(  # type: ignore

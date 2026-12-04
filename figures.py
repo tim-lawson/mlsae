@@ -67,12 +67,13 @@ def main(config: FigureConfig, sweeps: list[FigureSweep]) -> None:
     os.makedirs(config.out, exist_ok=True)
 
     for sweep in sweeps:
-        id = sweep.__dict__.pop("id")
+        id = sweep.id
         print(id)
-        enabled = sweep.__dict__.pop("enabled")
-        if not enabled:
+        if not sweep.enabled:
             continue
-        sweep_dict = sweep.__dict__
+        sweep_dict = {
+            k: v for k, v in sweep.__dict__.items() if k not in ("id", "enabled")
+        }
 
         for mode in ["probs", "counts", "totals"]:
             gamma = 0.25

@@ -189,3 +189,28 @@ def test_dists_metric_uses_int64_counts_and_skips_nonpositive() -> None:
     m.update(TopK(vals, inds))
     assert m.counts.tolist() == [[2, 0, 0, 0], [0, 0, 0, 2]]
     assert torch.allclose(m.totals, torch.tensor([[4.5, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 2.5]], dtype=torch.float64))
+
+
+def test_logit_metrics_average_and_kl_direction() -> None:
+    try:
+        from mlsae.metrics.layerwise_logit_kl_div import LayerwiseLogitKLDiv
+        from mlsae.metrics.layerwise_logit_mse import LayerwiseLogitMSE
+    except ModuleNotFoundError:
+        pytest.skip("torchmetrics not installed")
+
+    g = torch.Generator().manual_seed(7)
+    lt = torch.randn(2, 2, 4, 8, generator=g)
+    lp = torch.randn(2, 2, 4, 8, generator=g)
+
+    kl = LayerwiseLogitKLDiv(2)
+    kl.update(lt, lp)
+    kl.update(lt, lp)
+    p = torch.softmax(lt, dim=-1)
+    expected_kl = (p * (torch.log_softmax(lt, dim=-1) - torch.log_softmax(lp, dim=-1))).sum(-1).mean((1, 2))
+    assert torch.allclose(kl.compute(), expected_kl, atol=1e-5)
+
+    mse = LayerwiseLogitMSE(2)
+    mse.update(lt, lp)
+    mse.update(lt, lp)
+    expected_mse = (lt - lp).pow(2).mean((1, 2, 3))
+    assert torch.allclose(mse.compute(), expected_mse, atol=1e-5)

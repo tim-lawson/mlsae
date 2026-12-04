@@ -6,7 +6,7 @@ from matplotlib.colors import Colormap
 from simple_parsing import parse
 
 from mlsae.analysis.dists import Dists
-from mlsae.model import MLSAETransformer
+from mlsae.model.autoencoders import TopKSAE
 from mlsae.trainer.config import SweepConfig
 from mlsae.utils import get_device, normalize
 
@@ -15,17 +15,17 @@ from mlsae.utils import get_device, normalize
 def get_heatmap_data(
     repo_id: str, device: torch.device
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    mlsae = MLSAETransformer.from_pretrained(repo_id).to(device).autoencoder
+    mlsae = TopKSAE.from_pretrained(repo_id).to(device)
     W_dec = mlsae.decoder.weight.detach()
     W_dec = normalize(W_dec)
 
     # Sort latents in descending order of mean layer
     dists = Dists.load(repo_id, device)
-    _, indices = dists.layer_mean.sort(descending=True)
+    sorted_layer_mean, indices = dists.layer_mean.sort(descending=True)
     W_dec = W_dec[:, indices]
 
-    # Pairwise differences between mean layers
-    layer_mean = dists.layer_mean.view(-1, 1) - dists.layer_mean.view(1, -1)
+    # Pairwise differences between mean layers (in the same sorted order as W_dec)
+    layer_mean = sorted_layer_mean.view(-1, 1) - sorted_layer_mean.view(1, -1)
 
     # Pairwise cosine similarities between decoder weight vectors
     cos_sim = torch.mm(W_dec.T, W_dec)
@@ -48,7 +48,8 @@ def save_heatmap(
 ) -> None:
     plt.rcParams.update({"axes.linewidth": 0})
     fig, ax = plt.subplots(1, 1, figsize=figsize, dpi=dpi)
-    ax.hist2d(x, y, bins=[64, 512], range=[(0, 5), (-0.25, 0.25)], cmap=cmap)
+    max_diff = max(float(x.max().item()) if x.numel() > 0 else 5.0, 1.0)
+    ax.hist2d(x, y, bins=[64, 512], range=[(0, max_diff), (-0.25, 0.25)], cmap=cmap)
     ax.set_axis_off()
     fig.savefig(filename, format="pdf", bbox_inches="tight", pad_inches=0)
     plt.close(fig)

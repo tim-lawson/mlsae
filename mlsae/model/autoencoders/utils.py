@@ -25,12 +25,12 @@ def unit_norm_decoder_gradient(decoder: Linear) -> None:
     scalar = einops.einsum(
         decoder.weight.grad,
         decoder.weight,
-        "... n_latents n_inputs, ... n_latents n_inputs -> ... n_inputs",
+        "... n_inputs n_latents, ... n_inputs n_latents -> ... n_latents",
     )
     vector = einops.einsum(
         scalar,
         decoder.weight,
-        "... n_inputs, ... n_latents n_inputs -> ... n_latents n_inputs",
+        "... n_latents, ... n_inputs n_latents -> ... n_inputs n_latents",
     )
     decoder.weight.grad -= vector
 
