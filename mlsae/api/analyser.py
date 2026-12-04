@@ -60,6 +60,7 @@ class Analyser:
     ) -> None:
         logger.info(f"repo_id: {repo_id}")
         self.model = MLSAETransformer.from_pretrained(repo_id).to(device)
+        self.model.eval()
         self.model.requires_grad_(False)
 
         self.autoencoder = self.model.autoencoder
@@ -95,20 +96,22 @@ class Analyser:
         """Forward pass through the transformer and autoencoder."""
 
         tokens = self._convert_text_to_batch(text).to(self.transformer.model.device)
-        inputs = self.transformer.forward(tokens)
-        topk, recons, auxk, auxk_recons, dead = self.autoencoder.forward(inputs)
+        clean = self.transformer.forward(tokens)
+        inputs = self.model.forward_lens(clean)
+        topk, recons_t, auxk, auxk_recons, dead = self.autoencoder.forward(inputs)
         latents = scatter_topk(topk, self.model.n_latents)
 
         metrics = self.model.train_metrics.forward(
             inputs=inputs,
             indices=topk.indices,
             values=topk.values,
-            recons=recons,
+            recons=recons_t,
         )
+        recons = self.model.inverse_lens(recons_t)
 
         return Output(
             tokens=tokens.squeeze(),
-            inputs=inputs.squeeze(),
+            inputs=clean.squeeze(),
             latents=latents.squeeze(),
             recons=recons.squeeze(),
             metrics=metrics,
@@ -245,7 +248,11 @@ class Analyser:
         activations are passed through the transformer at the specified layer.
         """
 
-        start_at_layer = layer or self.transformer.model.config.num_hidden_layers - 1
+        start_at_layer = (
+            self.transformer.model.config.num_hidden_layers - 1
+            if layer is None
+            else layer
+        )
 
         logits = self.transformer.forward_at_layer(
             x.unsqueeze(1), start_at_layer, return_type="logits"

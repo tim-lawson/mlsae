@@ -32,6 +32,7 @@ def get_heatmap_data(
     config: Config, repo_id: str, device: torch.device | str
 ) -> torch.Tensor:
     model = MLSAETransformer.from_pretrained(repo_id).to(device)
+    model.eval()
     model.transformer.tokenizer.pad_token = model.transformer.tokenizer.eos_token
     assert model.transformer.tokenizer.pad_token_id is not None
 
@@ -43,7 +44,7 @@ def get_heatmap_data(
         )
     )
 
-    inputs = model.transformer.forward(tokens.unsqueeze(0).to(device))
+    inputs = model.forward_lens(model.transformer.forward(tokens.unsqueeze(0).to(device)))
     inputs = inputs[:, :, tokens.ne(model.transformer.tokenizer.pad_token_id), :]
 
     topk = model.autoencoder.forward(inputs).topk
@@ -53,7 +54,7 @@ def get_heatmap_data(
     probs = latents.sum(dim=1) / latents.sum(dim=1).sum(dim=0, keepdim=True)
 
     if config.mode == "counts":
-        data = latents.where(latents.gt(config.dead_threshold), 0).float().sum(dim=1)
+        data = latents.gt(config.dead_threshold).float().sum(dim=1)
     elif config.mode == "totals":
         data = latents.sum(dim=1)
     elif config.mode == "probs":

@@ -23,12 +23,12 @@ def main(
         fig, ax = plt.subplots(1, 1, figsize=figsize, dpi=dpi)
         ax.set_xlim(0, 1e7)
         cmap = plt.colormaps["viridis"]
-        colors = cmap(np.linspace(0, 1), dists.n_layers)
+        colors = cmap(np.linspace(0, 1, dists.n_layers))
 
         for layer, color in zip(range(dists.n_layers), colors, strict=False):
             ax.scatter(
-                dists.counts[layer],
-                dists.totals[layer],
+                dists.counts[layer].cpu(),
+                dists.totals[layer].cpu(),
                 s=2,
                 alpha=0.5,
                 color=color,

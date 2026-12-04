@@ -172,7 +172,7 @@ if __name__ == "__main__":
     )
 
     df[is_70m & is_layer & is_tuned_lens].to_csv(
-        "out/test_pythia-70m-deduped_layer.csv", index=False
+        "out/test_pythia-70m-deduped_lens_layer.csv", index=False
     )
     matrix_plot(
         df[is_70m & is_x64 & is_k32 & is_tuned_lens],
