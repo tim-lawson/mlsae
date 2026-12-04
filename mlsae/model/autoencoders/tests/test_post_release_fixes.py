@@ -12,7 +12,7 @@ def test_dead_latent_counter_default_and_optimizer_step_modes() -> None:
     torch.manual_seed(0)
     x = torch.randn(1, 3, 8)
 
-    # Default mode: keeps the released per-micro-batch counter during training, frozen in eval
+    # Default mode: matches the released camera-ready counter bit-for-bit (advances in eval too)
     sae_default = TopKSAE(
         n_inputs=8,
         n_latents=16,
@@ -22,13 +22,13 @@ def test_dead_latent_counter_default_and_optimizer_step_modes() -> None:
         accumulate_grad_batches=4,
     )
     sae_default.eval()
-    for _ in range(10):
-        sae_default.encode(x)
-    assert int(sae_default.last_nonzero.max().item()) == 0
-    sae_default.train()
     for _ in range(3):
         sae_default.encode(x)
     assert int(sae_default.last_nonzero.max().item()) == 3
+    sae_default.train()
+    for _ in range(2):
+        sae_default.encode(x)
+    assert int(sae_default.last_nonzero.max().item()) == 5
 
     # Opt-in optimizer-step mode: advances once per accumulate_grad_batches micro-batches
     sae = TopKSAE(

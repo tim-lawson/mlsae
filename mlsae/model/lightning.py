@@ -107,9 +107,12 @@ def create_untransform_hidden(tuned_lens: TunedLens):
             inv = inv.to(h.device)
             invs[idx] = inv
         b: torch.Tensor = lens.bias.to(h.device).float()
-        # Full matrix inverse x = (I + W)^{-1} (y - b) in float32 (the released einsum
-        # "n n, b p n -> b p n" took only the diagonal of inv).
-        return ((h.float() - b) @ inv.T).to(h.dtype)
+        # Full matrix inverse x = (I + W)^{-1} (y - b) in true float32 with autocast
+        # disabled (under 16-mixed, .float() matmul alone is cast back down to fp16/bf16,
+        # and the translators have condition numbers up to ~440).
+        with torch.autocast(h.device.type, enabled=False):
+            out = (h.float() - b) @ inv.T
+        return out.to(h.dtype)
 
     return untransform_hidden
 

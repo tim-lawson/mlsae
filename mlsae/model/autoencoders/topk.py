@@ -115,11 +115,21 @@ class TopKSAE(
         # Find the k largest latents
         topk = TopK(*torch.topk(latents, k=self.k, sorted=False))
 
-        # Update the dead-latent counter during training only (eval/test passes never mutate it).
-        # By default (`dead_count_optimizer_steps=False`), this keeps the released per-micro-batch
-        # counter (155,648 tokens) for comparability across checkpoints; when True, it counts
-        # optimizer steps (matching `dead_tokens_threshold` = 10M tokens).
-        if self.training:
+        # Update the number of steps since the latents have activated.
+        # By default (`dead_count_optimizer_steps=False`), this matches the released `camera-ready`
+        # counter bit-for-bit (advancing on every `encode` call, including validation/test).
+        # When `dead_count_optimizer_steps=True`, it advances during training only, once per
+        # optimizer step (`accumulate_grad_batches` micro-batches).
+        if not self.dead_count_optimizer_steps:
+            last_nonzero = torch.zeros_like(self.last_nonzero, device=inputs.device)
+            last_nonzero.scatter_add_(
+                dim=0,
+                index=topk.indices.reshape(-1),
+                src=(topk.values > self.dead_threshold).to(last_nonzero.dtype).reshape(-1),
+            )
+            self.last_nonzero *= 1 - last_nonzero.clamp(max=1)
+            self.last_nonzero += 1
+        elif self.training:
             fired = torch.zeros_like(self.last_nonzero, device=inputs.device)
             fired.scatter_add_(
                 dim=0,
@@ -127,7 +137,7 @@ class TopKSAE(
                 src=(topk.values > self.dead_threshold).to(fired.dtype).reshape(-1),
             )
             fired_bool = fired > 0
-            if not self.dead_count_optimizer_steps or self.accumulate_grad_batches <= 1:
+            if self.accumulate_grad_batches <= 1:
                 self.last_nonzero *= (~fired_bool).to(self.last_nonzero.dtype)
                 self.last_nonzero += 1
             else:
