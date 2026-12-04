@@ -72,12 +72,13 @@ class MLSAEConfig(Serializable):
     """Whether to ignore special tokens."""
 
     tuned_lens: bool = False
-    """Whether to apply a pretrained tuned lens before the encoder."""
+    """Whether to apply a pretrained tuned lens before the encoder (translator l+1 on
+    block l's output, identity on the last block)."""
 
-    tuned_lens_aligned: bool = False
-    """Whether to apply translator l+1 to block l's output (identity at the last block),
-    matching how tuned-lens translators are trained. Defaults to False so released
-    dictionaries load with their original pairing."""
+    dead_count_optimizer_steps: bool = False
+    """If True, advance the dead-latent counter once per optimizer step (matching
+    `dead_tokens_threshold` = 10M tokens). Defaults to False to keep the released
+    per-micro-batch counter (155,648 tokens) for comparability across checkpoints."""
 
 
 def default_auxk(n_inputs: int) -> int:
@@ -147,7 +148,7 @@ class MLSAETransformer(
         tuned_lens: bool = False,
         # NOTE: These are only used for loading pretrained models
         dead_steps_threshold: int | None = None,
-        tuned_lens_aligned: bool = False,
+        dead_count_optimizer_steps: bool = False,
     ) -> None:
         """
         Multi-Layer Sparse Autoencoder (MLSAE) PyTorch Lightning module.
@@ -213,7 +214,7 @@ class MLSAETransformer(
         self.batch_size = batch_size
         self.accumulate_grad_batches = accumulate_grad_batches
         self.tuned_lens = tuned_lens
-        self.tuned_lens_aligned = tuned_lens_aligned
+        self.dead_count_optimizer_steps = dead_count_optimizer_steps
 
         # Set the number of steps after which a latent is flagged as dead from the
         # number of tokens per batch and the number of batches per step.
@@ -261,6 +262,7 @@ class MLSAETransformer(
             self.auxk,
             self.standardize,
             accumulate_grad_batches=self.accumulate_grad_batches,
+            dead_count_optimizer_steps=self.dead_count_optimizer_steps,
         )  # type: ignore
 
         if self.tuned_lens:
@@ -269,6 +271,15 @@ class MLSAETransformer(
                 self.transformer.model_name,
                 map_location=self.device,
             )
+            n_blocks = getattr(
+                self.transformer.config,
+                "num_hidden_layers",
+                getattr(self.transformer.config, "n_layer", None),
+            )
+            if n_blocks is not None and len(self.lens.layer_translators) != n_blocks:
+                raise ValueError(
+                    f"Expected {n_blocks} tuned-lens translators, got {len(self.lens.layer_translators)}"
+                )
             self.lens.eval()
             self.lens.requires_grad_(False)
             self.untransform_hidden = create_untransform_hidden(self.lens)
@@ -324,8 +335,6 @@ class MLSAETransformer(
         return TopKSAEOut(topk, recons, auxk, auxk_recons, dead)
 
     def _translator_index(self, layer_pos: int) -> int | None:
-        if not self.tuned_lens_aligned:
-            return layer_pos
         return aligned_translator_index(
             int(self.layers[layer_pos]), len(self.lens.layer_translators)  # type: ignore
         )

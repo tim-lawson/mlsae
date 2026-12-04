@@ -191,18 +191,16 @@ class GPT2Transformer(Module):
         if return_type in ["loss", "both"] and tokens is None:
             raise ValueError("The input tokens are needed to compute the loss.")
 
-        input_shape = inputs_embeds.size()[:-1]
-        batch_size = inputs_embeds.shape[0]
+        # Get the hidden states at the specified layer
+        hidden_states = inputs_embeds[start_at_layer, ...]
+        batch_size, seq_len = hidden_states.shape[:2]
 
         attention_mask = _prepare_4d_causal_attention_mask_for_sdpa(
             attention_mask=None,
-            input_shape=(batch_size, input_shape[-1]),
-            inputs_embeds=inputs_embeds,
+            input_shape=(batch_size, seq_len),
+            inputs_embeds=hidden_states,
             past_key_values_length=0,
         )
-
-        # Get the hidden states at the specified layer
-        hidden_states = inputs_embeds[start_at_layer, ...]
 
         layer: GPT2Block
         for i, layer in enumerate(self.model.transformer.h):  # type: ignore

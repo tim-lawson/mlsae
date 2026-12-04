@@ -56,6 +56,7 @@ class TopKSAE(
         auxk: int | None = 256,
         standardize: bool = True,
         accumulate_grad_batches: int = 1,
+        dead_count_optimizer_steps: bool = False,
     ) -> None:
         """
         Args:
@@ -87,6 +88,7 @@ class TopKSAE(
         self.dead_threshold = dead_threshold
         self.standardize = standardize
         self.accumulate_grad_batches = max(int(accumulate_grad_batches), 1)
+        self.dead_count_optimizer_steps = dead_count_optimizer_steps
         self._micro_step = 0
         self._fired_in_step: torch.Tensor | None = None
 
@@ -113,9 +115,10 @@ class TopKSAE(
         # Find the k largest latents
         topk = TopK(*torch.topk(latents, k=self.k, sorted=False))
 
-        # Update the number of optimizer steps since each latent activated (training only).
-        # Previously this incremented on every micro-batch and during validation/testing,
-        # flagging latents dead accumulate_grad_batches times too soon.
+        # Update the dead-latent counter during training only (eval/test passes never mutate it).
+        # By default (`dead_count_optimizer_steps=False`), this keeps the released per-micro-batch
+        # counter (155,648 tokens) for comparability across checkpoints; when True, it counts
+        # optimizer steps (matching `dead_tokens_threshold` = 10M tokens).
         if self.training:
             fired = torch.zeros_like(self.last_nonzero, device=inputs.device)
             fired.scatter_add_(
@@ -124,7 +127,7 @@ class TopKSAE(
                 src=(topk.values > self.dead_threshold).to(fired.dtype).reshape(-1),
             )
             fired_bool = fired > 0
-            if self.accumulate_grad_batches <= 1:
+            if not self.dead_count_optimizer_steps or self.accumulate_grad_batches <= 1:
                 self.last_nonzero *= (~fired_bool).to(self.last_nonzero.dtype)
                 self.last_nonzero += 1
             else:

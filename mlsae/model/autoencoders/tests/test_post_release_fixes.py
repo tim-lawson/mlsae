@@ -8,9 +8,12 @@ import torch
 from mlsae.model.autoencoders.topk import TopKSAE
 
 
-def test_dead_latent_counter_training_only_and_per_optimizer_step() -> None:
+def test_dead_latent_counter_default_and_optimizer_step_modes() -> None:
     torch.manual_seed(0)
-    sae = TopKSAE(
+    x = torch.randn(1, 3, 8)
+
+    # Default mode: keeps the released per-micro-batch counter during training, frozen in eval
+    sae_default = TopKSAE(
         n_inputs=8,
         n_latents=16,
         k=2,
@@ -18,14 +21,30 @@ def test_dead_latent_counter_training_only_and_per_optimizer_step() -> None:
         auxk=None,
         accumulate_grad_batches=4,
     )
-    x = torch.randn(1, 3, 8)
-    # In eval mode, last_nonzero must not advance
+    sae_default.eval()
+    for _ in range(10):
+        sae_default.encode(x)
+    assert int(sae_default.last_nonzero.max().item()) == 0
+    sae_default.train()
+    for _ in range(3):
+        sae_default.encode(x)
+    assert int(sae_default.last_nonzero.max().item()) == 3
+
+    # Opt-in optimizer-step mode: advances once per accumulate_grad_batches micro-batches
+    sae = TopKSAE(
+        n_inputs=8,
+        n_latents=16,
+        k=2,
+        dead_steps_threshold=5,
+        auxk=None,
+        accumulate_grad_batches=4,
+        dead_count_optimizer_steps=True,
+    )
     sae.eval()
     for _ in range(10):
         sae.encode(x)
     assert int(sae.last_nonzero.max().item()) == 0
 
-    # In train mode with accumulate_grad_batches=4, last_nonzero advances once per 4 micro-batches
     sae.train()
     for _ in range(3):
         sae.encode(x)

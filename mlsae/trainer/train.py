@@ -53,7 +53,7 @@ def train(config: RunConfig) -> None:
         config.data.batch_size,
         config.trainer.accumulate_grad_batches,
         config.autoencoder.tuned_lens,
-        tuned_lens_aligned=config.autoencoder.tuned_lens_aligned,
+        dead_count_optimizer_steps=config.autoencoder.dead_count_optimizer_steps,
     )  # type: ignore
 
     wandb.login()  # type: ignore
