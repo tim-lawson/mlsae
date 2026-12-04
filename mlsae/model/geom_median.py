@@ -37,7 +37,7 @@ def geometric_median(
     weights = torch.ones(len(points), device=points.device)
     for _ in range(max_iter):
         prev = curr
-        weights = 1 / torch.norm(points - curr, dim=1)
+        weights = 1 / torch.norm(points - curr, dim=1).clamp_min(1e-6)
         weights /= weights.sum()
         curr = (weights.unsqueeze(1) * points).sum(dim=0)
         if torch.norm(curr - prev) < tol:

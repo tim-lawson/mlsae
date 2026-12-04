@@ -134,3 +134,23 @@ def test_tuned_lens_inverse_and_alignment() -> None:
     h = torch.randn(2, 5, d)
     y = h + lin(h)
     assert torch.allclose(untransform(y, 0), h, atol=1e-5)
+
+
+def test_geometric_median_handles_exact_duplicate_points() -> None:
+    from mlsae.model.geom_median import geometric_median
+
+    pts = torch.zeros(2, 1, 8, 4)
+    out = geometric_median(pts)
+    assert torch.isfinite(out).all() and torch.allclose(out, torch.zeros(4))
+
+
+def test_layerwise_loss_delta_averages_across_batches() -> None:
+    try:
+        from mlsae.metrics.layerwise_loss_delta import LayerwiseLossDelta
+    except ModuleNotFoundError:
+        pytest.skip("torchmetrics not installed")
+
+    m = LayerwiseLossDelta(2)
+    m.update(torch.tensor([1.0, 2.0]), torch.tensor([1.5, 3.0]))
+    m.update(torch.tensor([1.0, 2.0]), torch.tensor([2.5, 5.0]))
+    assert torch.allclose(m.compute(), torch.tensor([1.0, 2.0]))

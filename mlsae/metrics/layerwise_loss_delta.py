@@ -19,7 +19,10 @@ class LayerwiseLossDelta(Metric):
     def __init__(self, n_layers: int) -> None:
         super().__init__()
         self.add_state(
-            "layer_delta_loss", default=torch.zeros(n_layers), dist_reduce_fx="mean"
+            "layer_delta_loss", default=torch.zeros(n_layers), dist_reduce_fx="sum"
+        )
+        self.add_state(
+            "count", default=torch.tensor(0, dtype=torch.long), dist_reduce_fx="sum"
         )
 
     @torch.no_grad()
@@ -30,7 +33,8 @@ class LayerwiseLossDelta(Metric):
         **kwargs,
     ) -> None:
         self.layer_delta_loss.add_(loss_pred - loss_true)
+        self.count += 1
 
     @torch.no_grad()
     def compute(self) -> Float[torch.Tensor, "n_layers"]:
-        return self.layer_delta_loss
+        return self.layer_delta_loss / self.count.clamp_min(1)

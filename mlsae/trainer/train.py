@@ -19,12 +19,14 @@ def train(config: RunConfig) -> None:
 
     initialize(config.seed)
 
+    num_workers = 1 if config.data.num_workers is None else config.data.num_workers
+
     train_dataloader = get_train_dataloader(
         config.data.path,
         config.model_name,
         config.data.max_length,
         config.data.batch_size,
-        config.data.num_workers or 1,
+        num_workers,
     )
 
     val_dataloader = get_train_dataloader(
@@ -32,7 +34,7 @@ def train(config: RunConfig) -> None:
         config.model_name,
         config.data.max_length,
         config.data.batch_size,
-        config.data.num_workers or 1,
+        num_workers,
     )
 
     model: MLSAETransformer = MLSAETransformer(

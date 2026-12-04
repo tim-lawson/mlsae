@@ -101,7 +101,10 @@ def create_untransform_hidden(tuned_lens: TunedLens):
 
     def untransform_hidden(h: torch.Tensor, idx: int) -> torch.Tensor:
         lens: torch.nn.Linear = tuned_lens.layer_translators[idx]  # type: ignore
-        inv: torch.Tensor = invs[idx].to(h.device)
+        inv: torch.Tensor = invs[idx]
+        if inv.device != h.device:
+            inv = inv.to(h.device)
+            invs[idx] = inv
         b: torch.Tensor = lens.bias.to(h.device).float()
         # Full matrix inverse x = (I + W)^{-1} (y - b) in float32 (the released einsum
         # "n n, b p n -> b p n" took only the diagonal of inv).
