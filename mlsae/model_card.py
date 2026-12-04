@@ -32,6 +32,12 @@ tokens from [monology/pile-uncopyrighted](https://huggingface.co/datasets/monolo
 
 
 MODEL_CARD_TEMPLATE_END = """
+### Training Details
+
+- **Standardisation:** Per-vector zero-mean, unit-variance standardisation before the encoder, inverted on decode (`config.json` records `standardize`).
+- **Auxiliary loss & dead latents:** `k_aux` defaults to `256` (see `config.json`). By default the dead-latent counter advances per micro-batch (threshold 76 micro-batches = 155,648 tokens at sequence length 2,048), matching the original paper checkpoints; runs trained with `dead_count_optimizer_steps = true` use 10M tokens.
+- **Tuned lens (when `tuned_lens = true`):** Retrained with aligned translator pairing — translator `l + 1` applied to block `l`'s output, identity on the final block (`lens_aligned = true` in checkpoint hyperparameters), and evaluated with the full matrix inverse `(I + W)^{-1} (y - b)` against the unmodified model. See the `camera-ready` tag for the original ICLR release code.
+
 ### Model Sources
 
 - **Repository:** <https://github.com/tim-lawson/mlsae>
