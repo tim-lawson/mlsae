@@ -1,6 +1,9 @@
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import partial
+from pathlib import Path
+from typing import Any
 
 import einops
 import torch
@@ -93,6 +96,19 @@ def aligned_translator_index(block: int, n_translators: int) -> int | None:
     return idx if idx < n_translators else None
 
 
+def validate_lens_checkpoint_hparams(
+    hparams: Mapping[str, Any], source: str = "checkpoint"
+) -> None:
+    """Refuse to load a tuned-lens checkpoint or pretrained config lacking `lens_aligned=True`."""
+    if hparams.get("tuned_lens") and not hparams.get("lens_aligned"):
+        raise ValueError(
+            f"Refusing to load misaligned tuned-lens {source}: saved hyperparameters have "
+            "`tuned_lens=True` without `lens_aligned=True`. This code only supports aligned "
+            "tuned-lens models (translator l+1 on block l, identity on the last block); use "
+            "the `camera-ready` tag to inspect pre-fix checkpoints."
+        )
+
+
 def create_untransform_hidden(tuned_lens: TunedLens):
     invs = []
     lens: torch.nn.Linear
@@ -152,6 +168,7 @@ class MLSAETransformer(
         # NOTE: These are only used for loading pretrained models
         dead_steps_threshold: int | None = None,
         dead_count_optimizer_steps: bool = False,
+        lens_aligned: bool | None = None,
     ) -> None:
         """
         Multi-Layer Sparse Autoencoder (MLSAE) PyTorch Lightning module.
@@ -218,6 +235,11 @@ class MLSAETransformer(
         self.accumulate_grad_batches = accumulate_grad_batches
         self.tuned_lens = tuned_lens
         self.dead_count_optimizer_steps = dead_count_optimizer_steps
+        if self.tuned_lens and lens_aligned is False:
+            raise ValueError(
+                "Misaligned tuned-lens mode is no longer supported; `lens_aligned` must be True when `tuned_lens=True`."
+            )
+        self.lens_aligned = bool(lens_aligned) if lens_aligned is not None else False
 
         # Set the number of steps after which a latent is flagged as dead from the
         # number of tokens per batch and the number of batches per step.
@@ -269,7 +291,6 @@ class MLSAETransformer(
         )  # type: ignore
 
         if self.tuned_lens:
-            self.hparams["lens_aligned"] = True
             self.lens = TunedLens.from_model_and_pretrained(
                 self.transformer.model,
                 self.transformer.model_name,
@@ -331,6 +352,50 @@ class MLSAETransformer(
         self.register_buffer("loss_pred", torch.zeros(self.n_layers))
         # self.register_buffer("logits_true", torch.zeros(logits))
         # self.register_buffer("logits_pred", torch.zeros(logits))
+
+    @classmethod
+    def _from_pretrained(
+        cls,
+        *,
+        model_id: str,
+        revision: str | None,
+        cache_dir: str | Path | None,
+        force_download: bool,
+        local_files_only: bool,
+        token: str | bool | None,
+        map_location: str = "cpu",
+        strict: bool = False,
+        config: dict[str, Any] | None = None,
+        **model_kwargs,
+    ):
+        validate_lens_checkpoint_hparams(
+            config if config is not None else model_kwargs,
+            source=f"pretrained model {model_id!r}",
+        )
+        return super()._from_pretrained(
+            model_id=model_id,
+            revision=revision,
+            cache_dir=cache_dir,
+            force_download=force_download,
+            local_files_only=local_files_only,
+            token=token,
+            map_location=map_location,
+            strict=strict,
+            **model_kwargs,
+        )
+
+    def on_load_checkpoint(self, checkpoint: dict[str, Any]) -> None:
+        validate_lens_checkpoint_hparams(
+            checkpoint.get(self.CHECKPOINT_HYPER_PARAMS_KEY, {}),
+            source="checkpoint",
+        )
+
+    def on_train_start(self) -> None:
+        if self.tuned_lens:
+            self.lens_aligned = True
+            self.hparams["lens_aligned"] = True
+            if isinstance(getattr(self, "_hub_mixin_config", None), dict):
+                self._hub_mixin_config["lens_aligned"] = True
 
     def train(self, mode: bool = True):
         super().train(mode)

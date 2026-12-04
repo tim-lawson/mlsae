@@ -214,3 +214,24 @@ def test_logit_metrics_average_and_kl_direction() -> None:
     mse.update(lt, lp)
     expected_mse = (lt - lp).pow(2).mean((1, 2, 3))
     assert torch.allclose(mse.compute(), expected_mse, atol=1e-5)
+
+
+def test_validate_lens_checkpoint_hparams_refuses_misaligned() -> None:
+    try:
+        from mlsae.model.lightning import validate_lens_checkpoint_hparams
+    except ModuleNotFoundError:
+        pytest.skip("optional dependencies for mlsae.model.lightning not installed")
+
+    # Non-lens checkpoints and aligned tuned-lens checkpoints are allowed
+    validate_lens_checkpoint_hparams({})
+    validate_lens_checkpoint_hparams({"tuned_lens": False})
+    validate_lens_checkpoint_hparams({"tuned_lens": True, "lens_aligned": True})
+
+    # Pre-fix misaligned tuned-lens checkpoints (missing or falsy lens_aligned) are refused
+    for bad in (
+        {"tuned_lens": True},
+        {"tuned_lens": True, "lens_aligned": None},
+        {"tuned_lens": True, "lens_aligned": False},
+    ):
+        with pytest.raises(ValueError, match="lens_aligned"):
+            validate_lens_checkpoint_hparams(bad)
