@@ -438,6 +438,12 @@ class MLSAETransformer(
 
     @torch.no_grad()
     def validation_step(self, batch: dict[str, Int[torch.Tensor, "batch pos"]]) -> None:
+        # On resume, Lightning reruns one validation batch (the checkpoint is written
+        # before the validation loop is marked done). Under the default dead-latent
+        # counter every encode ticks `last_nonzero`, so skip that duplicate batch to
+        # keep resumed runs bit-identical to uninterrupted ones.
+        if self._trainer is not None and self.trainer.fit_loop.epoch_loop.restarting:
+            return
         tokens = batch["input_ids"]
         clean = self.transformer.forward(tokens)
         inputs = self.forward_lens(clean)
